@@ -2,7 +2,7 @@
 #define EMERGENCY_DEPARTMENT_H
 
 #include "PatientCase.h"
-#include "DataStructures.tpp"
+#include "DataStructure.tpp"
 #include <memory>
 #include <vector>
 #include <string>

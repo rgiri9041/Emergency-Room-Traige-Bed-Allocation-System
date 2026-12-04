@@ -5,8 +5,45 @@
 #include <algorithm>
 #include <chrono>
 #include <iomanip>
-#include <filesystem>
+#include <ctime>
 #include <cctype>
+#include <cerrno>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+namespace {
+bool pathExists(const std::string& path) {
+#ifdef _WIN32
+    return _access(path.c_str(), 0) == 0;
+#else
+    return access(path.c_str(), F_OK) == 0;
+#endif
+}
+
+void createDirectory(const std::string& path) {
+#ifdef _WIN32
+    const int result = _mkdir(path.c_str());
+#else
+    const int result = mkdir(path.c_str(), 0777);
+#endif
+    if (result != 0 && errno != EEXIST)
+        throw std::runtime_error("Could not create directory: " + path);
+}
+
+void copyFile(const std::string& source, const std::string& destination) {
+    std::ifstream input(source.c_str(), std::ios::binary);
+    if (!input) throw std::runtime_error("Could not open source file: " + source);
+    std::ofstream output(destination.c_str(), std::ios::binary | std::ios::trunc);
+    if (!output) throw std::runtime_error("Could not open destination file: " + destination);
+    output << input.rdbuf();
+    if (!output) throw std::runtime_error("Could not copy file to: " + destination);
+}
+}
 
 TreatmentEvent::TreatmentEvent() : caseId(""), dateTime(""), description("") {}
 TreatmentEvent::TreatmentEvent(const std::string& id, const std::string& when, const std::string& what)
@@ -22,18 +59,15 @@ EmergencyDepartment::EmergencyDepartment(const std::string& folder, int bedCount
       }), dataFolder(folder) {
     if (bedCount < 1) bedCount = 1;
     for (int i = 1; i <= bedCount; ++i) beds.emplace_back(i);
-    std::filesystem::create_directories(dataFolder);
+    if (!pathExists(dataFolder)) createDirectory(dataFolder);
 }
 
 std::string EmergencyDepartment::currentDateTime() const {
     auto now = std::chrono::system_clock::now();
     std::time_t time = std::chrono::system_clock::to_time_t(now);
     std::tm local{};
-#ifdef _WIN32
-    localtime_s(&local, &time);
-#else
-    localtime_r(&time, &local);
-#endif
+    const std::tm* localTime = std::localtime(&time);
+    if (localTime) local = *localTime;
     std::ostringstream out;
     out << std::put_time(&local, "%Y-%m-%d %H:%M:%S");
     return out.str();
@@ -251,13 +285,11 @@ bool EmergencyDepartment::load() {
 
 bool EmergencyDepartment::backup(const std::string& backupFolder) const {
     try {
-        std::filesystem::create_directories(backupFolder);
-        if (std::filesystem::exists(dataFolder + "/patients.csv"))
-            std::filesystem::copy_file(dataFolder + "/patients.csv", backupFolder + "/patients_backup.csv",
-                                       std::filesystem::copy_options::overwrite_existing);
-        if (std::filesystem::exists(dataFolder + "/treatments.csv"))
-            std::filesystem::copy_file(dataFolder + "/treatments.csv", backupFolder + "/treatments_backup.csv",
-                                       std::filesystem::copy_options::overwrite_existing);
+        if (!pathExists(backupFolder)) createDirectory(backupFolder);
+        if (pathExists(dataFolder + "/patients.csv"))
+            copyFile(dataFolder + "/patients.csv", backupFolder + "/patients_backup.csv");
+        if (pathExists(dataFolder + "/treatments.csv"))
+            copyFile(dataFolder + "/treatments.csv", backupFolder + "/treatments_backup.csv");
         return true;
     } catch (const std::exception& e) { std::cerr << "Backup error: " << e.what() << '\n'; return false; }
 }
